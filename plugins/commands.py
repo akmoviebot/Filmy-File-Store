@@ -3,6 +3,7 @@
 # Ask Doubt on telegram @KingVJ01
 
 import os
+import html
 import logging
 import random
 import asyncio
@@ -41,9 +42,11 @@ def get_size(size):
     return "%.2f %s" % (size, units[i])
 
 def formate_file_name(file_name):
+    if not file_name:
+        return ""
     chars = ["[", "]", "(", ")"]
     for c in chars:
-        file_name.replace(c, "")
+        file_name = file_name.replace(c, "")
     file_name = '🍿' + ' '.join(filter(lambda x: not x.startswith('http') and not x.startswith('@') and not x.startswith('www.'), file_name.split()))
     return file_name
 
@@ -151,41 +154,61 @@ async def start(client, message):
             if info.media:
                 file_type = info.media
                 file = getattr(info, file_type.value)
-                f_caption = getattr(info, 'caption', '')
-                if f_caption:
-                    f_caption = f_caption.html
-                old_title = getattr(file, "file_name", "")
-                title = formate_file_name(old_title)
-                size=get_size(int(file.file_size))
+                orig_caption = info.caption.html if info.caption else ""
+                raw_file_name = html.escape(getattr(file, "file_name", None) or "")
+                title = orig_caption if orig_caption else raw_file_name
+                size = get_size(int(getattr(file, "file_size", 0) or 0))
+                f_caption = title
                 if BATCH_FILE_CAPTION:
                     try:
-                        f_caption=BATCH_FILE_CAPTION.format(file_name= '' if title is None else title, file_size='' if size is None else size, file_caption='' if f_caption is None else f_caption)
-                    except:
-                        f_caption=f_caption
-                if f_caption is None:
-                    f_caption = f"{title}"
+                        if "{file_caption}" in BATCH_FILE_CAPTION:
+                            f_caption = BATCH_FILE_CAPTION.format(
+                                file_name=raw_file_name,
+                                file_size=size,
+                                file_caption=title
+                            )
+                        else:
+                            f_caption = BATCH_FILE_CAPTION.format(
+                                file_name=title,
+                                file_size=size,
+                                file_caption=orig_caption
+                            )
+                    except Exception as e:
+                        logger.error(e)
+                        f_caption = title
+                reply_markup = None
                 if STREAM_MODE == True:
                     if info.video or info.document:
                         log_msg = info
-                        fileName = {quote_plus(get_name(log_msg))}
-                        stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
-                        download = f"{URL}{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
+                        fileName = {quote_plus(get_name(log_msg) or 'file')}
+                        stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg) or 'file')}?hash={get_hash(log_msg)}"
+                        download = f"{URL}{str(log_msg.id)}/{quote_plus(get_name(log_msg) or 'file')}?hash={get_hash(log_msg)}"
                         button = [[
                             InlineKeyboardButton("• ᴅᴏᴡɴʟᴏᴀᴅ •", url=download),
                             InlineKeyboardButton('• ᴡᴀᴛᴄʜ •', url=stream)
                         ],[
                             InlineKeyboardButton("• ᴡᴀᴛᴄʜ ɪɴ ᴡᴇʙ ᴀᴘᴘ •", web_app=WebAppInfo(url=stream))
                         ]]
-                        reply_markup=InlineKeyboardMarkup(button)
-                else:
-                    reply_markup = None
+                        reply_markup = InlineKeyboardMarkup(button)
+                copy_kwargs = {
+                    "chat_id": message.from_user.id,
+                    "protect_content": False,
+                    "reply_markup": reply_markup,
+                }
+                if f_caption:
+                    copy_kwargs["caption"] = f_caption
+                    copy_kwargs["parse_mode"] = enums.ParseMode.HTML
                 try:
-                    msg = await info.copy(chat_id=message.from_user.id, caption=f_caption, protect_content=False, reply_markup=reply_markup)
+                    msg = await info.copy(**copy_kwargs)
                 except FloodWait as e:
                     await asyncio.sleep(e.value)
-                    msg = await info.copy(chat_id=message.from_user.id, caption=f_caption, protect_content=False, reply_markup=reply_markup)
-                except:
-                    continue
+                    msg = await info.copy(**copy_kwargs)
+                except Exception as e:
+                    logger.error(e)
+                    try:
+                        msg = await info.copy(chat_id=message.from_user.id, protect_content=False, reply_markup=reply_markup)
+                    except:
+                        continue
             else:
                 try:
                     msg = await info.copy(chat_id=message.from_user.id, protect_content=False)
@@ -229,30 +252,54 @@ async def start(client, message):
         msg = await client.get_messages(LOG_CHANNEL, int(decode_file_id))
         if msg.media:
             media = getattr(msg, msg.media.value)
-            title = formate_file_name(media.file_name)
-            size=get_size(media.file_size)
-            f_caption = f"<code>{title}</code>"
+            orig_caption = msg.caption.html if msg.caption else ""
+            raw_file_name = html.escape(getattr(media, "file_name", None) or "")
+            title = orig_caption if orig_caption else raw_file_name
+            size = get_size(getattr(media, "file_size", 0) or 0)
+            f_caption = orig_caption if orig_caption else (f"<code>{raw_file_name}</code>" if raw_file_name else "")
             if CUSTOM_FILE_CAPTION:
                 try:
-                    f_caption=CUSTOM_FILE_CAPTION.format(file_name= '' if title is None else title, file_size='' if size is None else size, file_caption='')
-                except:
-                    return
+                    if "{file_caption}" in CUSTOM_FILE_CAPTION:
+                        f_caption = CUSTOM_FILE_CAPTION.format(
+                            file_name=raw_file_name,
+                            file_size=size,
+                            file_caption=title
+                        )
+                    else:
+                        f_caption = CUSTOM_FILE_CAPTION.format(
+                            file_name=title,
+                            file_size=size,
+                            file_caption=orig_caption
+                        )
+                except Exception as e:
+                    logger.error(e)
+            reply_markup = None
             if STREAM_MODE == True:
                 if msg.video or msg.document:
                     log_msg = msg
-                    fileName = {quote_plus(get_name(log_msg))}
-                    stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
-                    download = f"{URL}{str(log_msg.id)}/{quote_plus(get_name(log_msg))}?hash={get_hash(log_msg)}"
+                    fileName = {quote_plus(get_name(log_msg) or 'file')}
+                    stream = f"{URL}watch/{str(log_msg.id)}/{quote_plus(get_name(log_msg) or 'file')}?hash={get_hash(log_msg)}"
+                    download = f"{URL}{str(log_msg.id)}/{quote_plus(get_name(log_msg) or 'file')}?hash={get_hash(log_msg)}"
                     button = [[
                         InlineKeyboardButton("• ᴅᴏᴡɴʟᴏᴀᴅ •", url=download),
                         InlineKeyboardButton('• ᴡᴀᴛᴄʜ •', url=stream)
                     ],[
                         InlineKeyboardButton("• ᴡᴀᴛᴄʜ ɪɴ ᴡᴇʙ ᴀᴘᴘ •", web_app=WebAppInfo(url=stream))
                     ]]
-                    reply_markup=InlineKeyboardMarkup(button)
-            else:
-                reply_markup = None
-            del_msg = await msg.copy(chat_id=message.from_user.id, caption=f_caption, reply_markup=reply_markup, protect_content=False)
+                    reply_markup = InlineKeyboardMarkup(button)
+            copy_kwargs = {
+                "chat_id": message.from_user.id,
+                "reply_markup": reply_markup,
+                "protect_content": False,
+            }
+            if f_caption:
+                copy_kwargs["caption"] = f_caption
+                copy_kwargs["parse_mode"] = enums.ParseMode.HTML
+            try:
+                del_msg = await msg.copy(**copy_kwargs)
+            except Exception as e:
+                logger.error(e)
+                del_msg = await msg.copy(chat_id=message.from_user.id, reply_markup=reply_markup, protect_content=False)
         else:
             del_msg = await msg.copy(chat_id=message.from_user.id, protect_content=False)
         if AUTO_DELETE_MODE == True:
